@@ -1,0 +1,409 @@
+---
+title: "DTS 204 Lab Assessment"
+subtitle: "Statistical Analysis of the Palmer Penguins Dataset"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+output:
+  pdf_document:
+    latex_engine: xelatex
+    number_sections: true
+    fig_caption: true
+    highlight: tango
+fontsize: 11pt
+geometry: "a4paper, margin=2.5cm"
+header-includes:
+  - \usepackage{fancyhdr}
+  - \usepackage{float}
+  - \usepackage{booktabs}
+  - \usepackage{fvextra}
+  - \DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,breakanywhere,commandchars=\\\{\}}
+  - \RecustomVerbatimEnvironment{verbatim}{Verbatim}{breaklines,breakanywhere,fontsize=\small}
+  - \pagestyle{fancy}
+  - \fancyhf{}
+  - \renewcommand{\headrulewidth}{0pt}
+  - \fancyfoot[C]{\small DTS 204 Lab Assessment | Samson Okunola | 2025/C/CSC/0938 | Page \thepage}
+  - \fancypagestyle{plain}{\fancyhf{}\renewcommand{\headrulewidth}{0pt}\fancyfoot[C]{\small DTS 204 Lab Assessment | Samson Okunola | 2025/C/CSC/0938 | Page \thepage}}
+  - \floatplacement{figure}{H}
+  - \floatplacement{table}{H}
+---
+
+```{r knitr-setup, include = FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      comment = "#>", fig.align = "center",
+                      out.width = "85%", tidy = FALSE)
+options(width = 80, knitr.kable.NA = "")
+knitr::read_chunk("analysis.R")
+library(knitr)
+library(kableExtra)
+
+num <- function(x, d = 2) formatC(x, format = "f", digits = d, big.mark = ",")
+numm <- function(x, d = 2) formatC(x, format = "f", digits = d)
+sci <- function(x) {
+  e <- floor(log10(x))
+  sprintf("%.1f \\times 10^{%d}", x / 10^e, e)
+}
+tbl <- function(df, caption, digits = 2, ...) {
+  kable(df, format = "latex", booktabs = TRUE, caption = caption,
+        digits = digits, linesep = "", ...) |>
+    kable_styling(latex_options = c("hold_position"), font_size = 10)
+}
+```
+
+```{r setup, include = FALSE}
+```
+
+```{r student-details, echo = FALSE}
+data.frame(
+  Field = c("Full name", "Email", "Department", "Matriculation no.",
+            "Course", "Assessment"),
+  Value = c("Samson Okunola", "s.okunola9213@miva.edu.ng",
+            "Computer Science", "2025/C/CSC/0938",
+            "DTS 204: Statistical Computing, Inference and Modelling",
+            "Lab Assessment")
+) |>
+  tbl("Student details") |>
+  column_spec(1, bold = TRUE)
+```
+
+# Introduction
+
+This report analyses the Palmer Penguins dataset supplied for the course as `DTS_204_Dataset.xlsx`. It records `r nrow(penguins)` penguins of three species (Adelie, Chinstrap and Gentoo) sampled on three islands in the Palmer Archipelago, Antarctica, between `r min(penguins$year)` and `r max(penguins$year)`, with four body measurements, sex and study year for each bird. The file is identical in content to `palmerpenguins::penguins` in R, but the supplied spreadsheet is the data source used here. The objectives are to explore and clean the data, test hypotheses about body mass and sex ratio, measure how the body measurements relate to one another, build regression models that predict body mass, and present the findings visually. All analysis was carried out in R `r paste(R.version$major, R.version$minor, sep = ".")` using base `stats` for every test and model; the complete script is reproduced in Appendix A, and the code shown in each section is drawn directly from that script.
+
+# Task 1: Data exploration and preprocessing
+
+## Loading the data and its structure
+
+```{r task1-load}
+```
+
+The dataset has `r nrow(penguins)` rows and `r ncol(penguins)` columns. `species`, `island` and `sex` were converted to factors; the four measurements and `year` are numeric.
+
+## First six rows
+
+```{r task1-head, results = "hide"}
+```
+
+```{r task1-head-table, echo = FALSE}
+head(penguins, 6) |> tbl("First six rows of the dataset", digits = 1)
+```
+
+Row 4 already shows the missing-value pattern: an Adelie penguin with every measurement and its sex missing.
+
+## Missing values and how they were handled
+
+```{r task1-missing, results = "hide"}
+```
+
+```{r task1-missing-table, echo = FALSE}
+missing_tbl |>
+  setNames(c("Variable", "Missing", "Percent (%)")) |>
+  tbl("Missing values per column")
+```
+
+Missing values appear in two places. The four measurements are each missing `r missing_tbl$missing[missing_tbl$variable == "body_mass_g"]` times, and these are the same `r nrow(empty_rows)` rows: an `r empty_rows$species[1]` penguin from `r empty_rows$year[1]` and a `r empty_rows$species[2]` penguin from `r empty_rows$year[2]`, for which nothing except species, island and year was recorded. `sex` is missing for `r sum(is.na(penguins$sex))` birds (`r num(100 * mean(is.na(penguins$sex)), 1)`% of rows), including those two.
+
+Rather than deleting every incomplete row once, missing data were handled per analysis so that no row is lost without need:
+
+* **`penguins_num`** (`r nrow(penguins_num)` rows) drops only the `r nrow(empty_rows)` rows with no measurements. These rows carry no information about any measurement, so removing them cannot bias the results. It is used for the summary statistics, t-test, correlations, regressions and plots, none of which involve `sex`.
+* **`penguins_sex`** (`r nrow(penguins_sex)` rows) drops rows where `sex` is missing and is used only for the proportion test. Because only `r num(100 * mean(is.na(penguins$sex)), 1)`% of values are missing, complete-case analysis loses very little.
+
+Alternatives were considered but not needed. Mode imputation would assign all `r sum(is.na(penguins$sex))` unknown birds to the more common sex and so push the very proportion being tested. Model-based imputation, or inferring sex from body measurements (males are generally larger within each species), would add modelling assumptions and uncertainty to recover a handful of values. Neither would change the conclusions given how few values are missing.
+
+The species counts are Adelie `r sum(penguins$species == "Adelie")`, Gentoo `r sum(penguins$species == "Gentoo")` and Chinstrap `r sum(penguins$species == "Chinstrap")`; sex is split `r sum(penguins$sex == "male", na.rm = TRUE)` male, `r sum(penguins$sex == "female", na.rm = TRUE)` female and `r sum(is.na(penguins$sex))` unknown.
+
+## Summary statistics
+
+```{r task1-summary, results = "hide"}
+```
+
+```{r task1-summary-table, echo = FALSE}
+summary_tbl |>
+  setNames(c("Variable", "n", "Mean", "Median", "Min", "Max", "Range", "SD")) |>
+  tbl("Summary statistics for the numeric variables (n = 342)") |>
+  footnote(general = "year is excluded: it identifies the study season (2007-2009) rather than measuring the penguins.",
+           threeparttable = TRUE)
+```
+
+**Interpretation.** A typical penguin in the sample weighs about `r num(summary_tbl$mean[4], 0)` g and has a flipper about `r num(summary_tbl$mean[3], 0)` mm long. Body mass varies widely, from `r num(summary_tbl$min[4], 0)` g to `r num(summary_tbl$max[4], 0)` g, a spread of `r num(summary_tbl$range[4], 0)` g. For body mass and flipper length the mean is above the median, a first sign that a group of unusually heavy, long-flippered birds (the Gentoos, as later sections show) pulls the averages upwards.
+
+# Task 2: Hypothesis testing
+
+## Two-sample t-test: Adelie vs Gentoo body mass
+
+**Hypotheses.** Let $\mu_A$ and $\mu_G$ be the mean body mass of Adelie and Gentoo penguins.
+$H_0: \mu_A = \mu_G$ versus $H_1: \mu_A \neq \mu_G$, tested at $\alpha = 0.05$.
+
+**Method.** Welch's two-sample t-test (`t.test(..., var.equal = FALSE)`) on the `r sum(penguins_num$species %in% c("Adelie", "Gentoo"))` Adelie and Gentoo penguins in `penguins_num`.
+
+```{r task2-ttest}
+```
+
+```{r task2-ttest-table, echo = FALSE}
+group_stats |>
+  setNames(c("Species", "n", "Mean (g)", "SD (g)", "Variance")) |>
+  tbl("Body mass of Adelie and Gentoo penguins", digits = 1)
+```
+
+**Choice of test.** The groups are unequal in size (`r group_stats$n[1]` vs `r group_stats$n[2]`) and their standard deviations differ (`r num(group_stats$sd[1], 1)` g vs `r num(group_stats$sd[2], 1)` g). The F-test of equal variances gives F = `r num(f_test$statistic, 3)`, p = `r fmt_p(f_test$p.value)`, so the difference in spread is not statistically significant. Welch's test is still preferred: it does not rely on equal variances, it loses almost no power when variances happen to be equal, and pooling is risky when group sizes differ. It is the safer default here.
+
+**Results.** Mean body mass was `r num(welch$estimate[1], 1)` g for Adelie and `r num(welch$estimate[2], 1)` g for Gentoo, a difference (Adelie minus Gentoo) of `r num(diff(rev(welch$estimate)), 1)` g. Welch's test gave t = `r num(welch$statistic, 2)` on `r num(welch$parameter, 1)` degrees of freedom, p < 0.001 (p $\approx `r sci(welch$p.value)`$). The 95% confidence interval for $\mu_A - \mu_G$ is `r num(welch$conf.int[1], 1)` g to `r num(welch$conf.int[2], 1)` g, which lies far from zero. **We reject $H_0$.**
+
+**Assumptions.** (1) *Independence*: each penguin is a different bird and the two species are separate groups. (2) *Approximate normality within each group*: the Q-Q plots in Figure \ref{fig:qq} are close to straight lines. Shapiro-Wilk gives W = `r num(shapiro_tbl$W[1], 3)` (p = `r fmt_p(shapiro_tbl$p_value[1])`) for Adelie and W = `r num(shapiro_tbl$W[2], 3)` (p = `r fmt_p(shapiro_tbl$p_value[2])`) for Gentoo, so Adelie shows a mild departure from normality. With more than 100 birds per group, the Central Limit Theorem means the sample means are close to normally distributed regardless, so this departure does not threaten the test.
+
+```{r fig-qq, echo = FALSE, fig.cap = "\\label{fig:qq}Normal Q-Q plots of body mass for Adelie and Gentoo penguins", out.width = "80%"}
+include_graphics("figures/fig_ttest_qq.png")
+```
+
+**Interpretation.** Gentoo penguins are much heavier than Adelie penguins, by about `r num(abs(diff(welch$estimate)) / 1000, 2)` kg on average, or roughly a third more. A gap this large is essentially impossible to get by chance if the two species really weighed the same on average, so we can be confident that it reflects a real difference between the species.
+
+## One-sample proportion test: proportion of males
+
+**Hypotheses.** Let $p$ be the proportion of males in the population.
+$H_0: p = 0.5$ versus $H_1: p \neq 0.5$, tested at $\alpha = 0.05$.
+
+**Method.** A one-sample proportion test with continuity correction (`prop.test`) on the `r nrow(penguins_sex)` penguins whose sex is known, with an exact binomial test (`binom.test`) as a check.
+
+```{r task2-prop}
+```
+
+**Results.** Of the `r n_known` penguins with known sex, `r n_male` are male, so $\hat{p}$ = `r num(p_hat, 4)`. The test gives $\chi^2$ = `r num(prop_res$statistic, 4)` on 1 df, p = `r fmt_p(prop_res$p.value)`, and the 95% confidence interval for $p$ is `r num(prop_res$conf.int[1], 4)` to `r num(prop_res$conf.int[2], 4)`, which contains 0.5. The exact binomial test agrees (p = `r fmt_p(binom_res$p.value)`, 95% CI `r num(binom_res$conf.int[1], 4)` to `r num(binom_res$conf.int[2], 4)`). **We fail to reject $H_0$.**
+
+**Assumptions.** The birds are treated as independent observations, and the expected counts ($`r n_known` \times 0.5 = `r n_known / 2`$ in each category) are far above the usual minimum of 5, so the normal approximation is sound.
+
+**Interpretation.** Males make up `r num(100 * p_hat, 1)`% of the penguins with known sex, which is almost exactly half. The data give no reason to think the population has more of one sex than the other. Note that "fail to reject" means the data are consistent with an even split, not that an even split has been proved.
+
+# Task 3: Correlation analysis
+
+## Correlation matrix
+
+**Method.** Pearson correlation coefficients between the four measurements, using the `r nrow(penguins_num)` birds in `penguins_num`, with `cor.test` for the significance of each pair.
+
+```{r task3-cor, results = "hide"}
+```
+
+```{r task3-cor-table, echo = FALSE}
+round(cor_mat, 3) |>
+  tbl("Pearson correlation matrix (n = 342)", digits = 3)
+```
+
+```{r task3-cortest-table, echo = FALSE}
+cor_tests |>
+  mutate(p_value = fmt_p(p_value)) |>
+  setNames(c("Variable 1", "Variable 2", "r", "t", "df", "p-value")) |>
+  tbl("Pairwise correlation tests, ordered by strength", digits = 3)
+```
+
+## Heatmap
+
+```{r task3-heatmap, results = "hide"}
+```
+
+```{r fig-heatmap, echo = FALSE, fig.cap = "\\label{fig:heatmap}Heatmap of Pearson correlations (lower triangle)", out.width = "70%"}
+include_graphics("figures/fig_cor_heatmap.png")
+```
+
+## Discussion
+
+* **Strong positive:** flipper length and body mass, r = `r num(cor_mat["flipper_length_mm", "body_mass_g"], 3)` (t = `r num(cor_tests$t[1], 2)`, df = `r cor_tests$df[1]`, p < 0.001). Birds with longer flippers are almost always heavier.
+* **Moderate positive:** flipper length and bill length (r = `r num(cor_mat["bill_length_mm", "flipper_length_mm"], 3)`), and bill length and body mass (r = `r num(cor_mat["bill_length_mm", "body_mass_g"], 3)`).
+* **Negative:** bill depth against flipper length (r = `r num(cor_mat["bill_depth_mm", "flipper_length_mm"], 3)`) and against body mass (r = `r num(cor_mat["bill_depth_mm", "body_mass_g"], 3)`); bill length and bill depth are weakly negatively related (r = `r num(cor_mat["bill_length_mm", "bill_depth_mm"], 3)`).
+* All six correlations are significant at $\alpha = 0.05$ (largest p-value `r fmt_p(max(cor_tests$p_value))`).
+
+**Simpson's paradox.** The negative correlation between bill depth and body mass is misleading. Table \ref{tab:simpson} and Figure \ref{fig:simpson} show that *within every species* deeper bills go with heavier birds, yet pooling the species reverses the sign.
+
+```{r task3-simpson, results = "hide"}
+```
+
+```{r task3-simpson-table, echo = FALSE}
+within_cor |>
+  mutate(p_value = fmt_p(p_value)) |>
+  setNames(c("Group", "n", "r (bill depth, body mass)", "p-value")) |>
+  tbl("\\label{tab:simpson}Correlation between bill depth and body mass, overall and within species",
+      digits = 3, escape = FALSE)
+```
+
+```{r fig-simpson, echo = FALSE, fig.cap = "\\label{fig:simpson}Bill depth against body mass: the pooled trend (dashed) runs opposite to every within-species trend", out.width = "75%"}
+include_graphics("figures/fig_simpson.png")
+```
+
+The reversal happens because species acts as a confounder. Gentoo penguins are the heaviest birds but have the shallowest bills, while Adelie and Chinstrap penguins are lighter with deeper bills. Pooled together, these between-species differences outweigh the positive relationship inside each species (r = `r num(within_cor$r_depth_mass[1], 2)` to `r num(max(within_cor$r_depth_mass[1:3]), 2)`) and produce an overall r of `r num(within_cor$r_depth_mass[4], 2)`.
+
+**Interpretation.** Bigger penguins tend to be bigger all round: longer flippers, longer bills and more weight go together. The apparent rule that "deeper bills mean lighter birds" is an illusion created by mixing species; within any one species, a deeper bill actually goes with a heavier bird. Correlation also does not imply causation: these measurements move together because they all reflect overall body size and species, not because one causes another.
+
+# Task 4: Regression modelling
+
+## Simple linear regression
+
+**Method.** Ordinary least squares regression of body mass on flipper length (`lm(body_mass_g ~ flipper_length_mm)`), n = `r nrow(penguins_num)`.
+
+```{r task4-simple}
+```
+
+```{r task4-simple-table, echo = FALSE}
+s1 <- summary(m1)
+coef(s1) |>
+  as.data.frame() |>
+  mutate(`Pr(>|t|)` = fmt_p(`Pr(>|t|)`)) |>
+  setNames(c("Estimate", "Std. error", "t", "p-value")) |>
+  tbl("Simple regression coefficients", digits = 3)
+```
+
+**Fitted equation.**
+$$\widehat{\text{body\_mass\_g}} = `r numm(coef(m1)[1], 2)` + `r numm(coef(m1)[2], 3)` \times \text{flipper\_length\_mm}$$
+
+**Interpretation of coefficients.** The slope $b_1$ = `r num(coef(m1)[2], 2)` means that each extra millimetre of flipper length is associated with about `r num(coef(m1)[2], 0)` g more body mass on average (95% CI `r num(confint(m1)[2, 1], 1)` to `r num(confint(m1)[2, 2], 1)` g). The intercept $b_0$ = `r num(coef(m1)[1], 2)` g is the predicted mass of a penguin with a flipper length of 0 mm. This has no physical meaning: no penguin has zero-length flippers, and the observed flippers range from `r min(penguins_num$flipper_length_mm)` to `r max(penguins_num$flipper_length_mm)` mm. The intercept simply positions the line.
+
+**Model fit.** $R^2$ = `r num(s1$r.squared, 4)` and adjusted $R^2$ = `r num(s1$adj.r.squared, 4)`, so flipper length alone explains about `r num(100 * s1$r.squared, 0)`% of the variation in body mass. The residual standard error is `r num(s1$sigma, 1)` g. The overall F-test gives F = `r num(s1$fstatistic[1], 1)` on `r s1$fstatistic[2]` and `r s1$fstatistic[3]` df, p < 0.001, and both coefficients are significant (p < 0.001).
+
+## Multiple linear regression
+
+**Method.** Body mass regressed on flipper length, bill length and bill depth, n = `r nrow(penguins_num)`.
+
+```{r task4-multiple}
+```
+
+```{r task4-multiple-table, echo = FALSE}
+s2 <- summary(m2)
+coef(s2) |>
+  as.data.frame() |>
+  mutate(`Pr(>|t|)` = fmt_p(`Pr(>|t|)`)) |>
+  setNames(c("Estimate", "Std. error", "t", "p-value")) |>
+  tbl("Multiple regression coefficients", digits = 3)
+```
+
+**Significance of each predictor ($\alpha = 0.05$).**
+
+* *Flipper length*: $b$ = `r num(coef(m2)[2], 2)` g per mm, p < 0.001. Significant, and almost unchanged from the simple model.
+* *Bill length*: $b$ = `r num(coef(m2)[3], 2)` g per mm, p = `r fmt_p(coef(s2)[3, 4], 3)`. Not significant.
+* *Bill depth*: $b$ = `r num(coef(m2)[4], 2)` g per mm, p = `r fmt_p(coef(s2)[4, 4], 3)`. Not significant.
+
+The fitted model is
+$$\widehat{\text{body\_mass\_g}} = `r numm(coef(m2)[1], 2)` + `r numm(coef(m2)[2], 2)`\,\text{flipper} + `r numm(coef(m2)[3], 2)`\,\text{bill\_length} + `r numm(coef(m2)[4], 2)`\,\text{bill\_depth}.$$
+
+### Model comparison
+
+```{r task4-compare, results = "hide"}
+```
+
+```{r task4-compare-table, echo = FALSE}
+comparison_tbl |>
+  setNames(c("Model", "Predictors", "R²", "Adj. R²", "Residual SE",
+             "AIC", "BIC")) |>
+  tbl("Comparison of the simple and multiple regression models", digits = 4)
+```
+
+```{r task4-anova-table, echo = FALSE}
+as.data.frame(nested_anova) |>
+  mutate(Model = c("Simple", "Multiple"), .before = 1,
+         `Pr(>F)` = ifelse(is.na(`Pr(>F)`), NA, fmt_p(`Pr(>F)`))) |>
+  setNames(c("Model", "Res. df", "RSS", "df", "Sum of sq.", "F", "p-value")) |>
+  tbl("Nested-model F-test (anova(m1, m2))", digits = 3)
+```
+
+```{r task4-vif-table, echo = FALSE}
+vif_tbl |>
+  setNames(c("Predictor", "R² on other predictors", "VIF")) |>
+  tbl("Variance inflation factors, computed as 1 / (1 - R²)", digits = 3)
+```
+
+Adding the two bill measurements raises $R^2$ only from `r num(s1$r.squared, 4)` to `r num(s2$r.squared, 4)` and adjusted $R^2$ from `r num(s1$adj.r.squared, 4)` to `r num(s2$adj.r.squared, 4)`. The residual standard error barely moves (`r num(s1$sigma, 1)` g to `r num(s2$sigma, 1)` g). AIC is virtually identical (`r num(AIC(m1), 1)` vs `r num(AIC(m2), 1)`), and BIC, which penalises extra parameters more, prefers the simple model (`r num(BIC(m1), 1)` vs `r num(BIC(m2), 1)`). The nested F-test is not significant (F = `r num(nested_anova$F[2], 3)`, p = `r fmt_p(nested_anova[["Pr(>F)"]][2], 3)`), so the bill variables do not jointly improve the model.
+
+The bill measurements add almost nothing once flipper length is included because the information they carry overlaps with flipper length: all three are correlated with each other (Section 3) and reflect overall body size and species. The VIFs (`r num(min(vif_tbl$VIF), 2)` to `r num(max(vif_tbl$VIF), 2)`) show moderate multicollinearity. These values are below the common warning threshold of 5, so the coefficient estimates are not unstable; the problem is redundancy rather than unreliable estimates. Flipper length already captures the size information the bill variables would add.
+
+### Diagnostics
+
+```{r task4-diagnostics, results = "hide"}
+```
+
+```{r fig-diag-simple, echo = FALSE, fig.cap = "\\label{fig:diag1}Diagnostic plots for the simple model (orange = Adelie, purple = Chinstrap, teal = Gentoo)", out.width = "62%"}
+include_graphics("figures/fig_diag_simple.png")
+```
+
+```{r fig-diag-multiple, echo = FALSE, fig.cap = "\\label{fig:diag2}Diagnostic plots for the multiple model (orange = Adelie, purple = Chinstrap, teal = Gentoo)", out.width = "62%"}
+include_graphics("figures/fig_diag_multiple.png")
+```
+
+```{r task4-resid-table, echo = FALSE}
+resid_by_species |>
+  setNames(c("Species", "Mean residual, simple (g)",
+             "Mean residual, multiple (g)")) |>
+  tbl("Mean residual by species", digits = 1)
+```
+
+* **Linearity.** Residuals vs fitted is broadly flat for the simple model, but both models show some curvature, which is stronger in the multiple model.
+* **Normality of residuals.** The Q-Q plots follow the line closely, with slightly heavy upper tails; with n = `r nobs(m1)` this is not a concern.
+* **Homoscedasticity.** The scale-location plots show no strong funnel. A Breusch-Pagan-style test (squared residuals on fitted values) gives p = `r fmt_p(hetero_tbl["simple", "p_value"], 3)` (simple) and p = `r fmt_p(hetero_tbl["multiple", "p_value"], 3)` (multiple), so there is no significant evidence of heteroscedasticity.
+* **Influence.** No point is near the Cook's distance contours; the largest Cook's distance is `r num(max_cooks["simple"], 3)` (simple) and `r num(max_cooks["multiple"], 3)` (multiple), well below the usual 0.5 or 1 cut-offs.
+* **Species clustering.** The colours show the residuals are grouped by species. Both models overpredict Chinstrap penguins (mean residual `r num(resid_by_species$mean_resid_simple[2], 0)` g and `r num(resid_by_species$mean_resid_multiple[2], 0)` g) and underpredict Adelie and Gentoo. The residuals are therefore not fully independent of species, which the models leave out.
+
+**Interpretation.** Flipper length on its own predicts a penguin's weight well: it explains about three quarters of the differences in weight, and predictions are typically within about `r num(s1$sigma, 0)` g. Adding bill length and depth does not make the predictions meaningfully better, because those measurements mostly repeat what flipper length already says about how big the bird is. The simpler model is the better choice.
+
+## Extension (beyond the brief): adding species
+
+The diagnostics suggest that species matters beyond the body measurements, so a third model adds `species` to the multiple regression. This is offered as an illustration of a limitation of the requested models, not as a replacement for them.
+
+```{r task4-extension, results = "hide"}
+```
+
+```{r task4-extension-table, echo = FALSE}
+extension_tbl |>
+  setNames(c("Model", "Predictors", "R²", "Adj. R²", "Residual SE",
+             "AIC", "BIC")) |>
+  tbl("Effect of adding species to the model", digits = 4)
+```
+
+Adding species raises adjusted $R^2$ from `r num(s2$adj.r.squared, 3)` to `r num(summary(m3)$adj.r.squared, 3)`, cuts the residual standard error to `r num(summary(m3)$sigma, 1)` g, and is highly significant (F = `r num(ext_anova$F[2], 1)`, p < 0.001). Bill length and bill depth also become significant and positive (p < 0.001) once species is controlled for, another appearance of the Simpson's paradox seen in Task 3. The requested models therefore understate what the bill measurements contribute within a species.
+
+# Task 5: Visualisation
+
+```{r task5-scatter, results = "hide"}
+```
+
+```{r fig-scatter, echo = FALSE, fig.cap = "\\label{fig:scatter}Body mass against flipper length with the fitted simple regression line"}
+include_graphics("figures/fig_scatter.png")
+```
+
+**Figure \ref{fig:scatter}.** The points rise steadily from lower left to upper right, and the single fitted line (slope `r num(coef(m1)[2], 1)` g per mm) follows them closely, which is why the simple model has $R^2 \approx `r num(s1$r.squared, 2)`$. The colours show the species occupy different parts of the line, with Gentoo at the top.
+
+```{r task5-boxplot, results = "hide"}
+```
+
+```{r fig-boxplot, echo = FALSE, fig.cap = "\\label{fig:boxplot}Body mass by species, with individual penguins overlaid"}
+include_graphics("figures/fig_boxplot.png")
+```
+
+**Figure \ref{fig:boxplot}.** Adelie and Chinstrap penguins have very similar body mass distributions, while Gentoo penguins are clearly heavier, with almost no overlap between the Gentoo box and the other two. This matches the large difference found in Task 2.
+
+```{r task5-histogram, results = "hide"}
+```
+
+```{r fig-hist, echo = FALSE, fig.cap = "\\label{fig:hist}Histogram of body mass (density scale) with a normal curve using the sample mean and SD"}
+include_graphics("figures/fig_histogram.png")
+```
+
+**Figure \ref{fig:hist}.** The normal curve (mean `r num(mass_mean, 1)` g, SD `r num(mass_sd, 1)` g) does not fit body mass well. The distribution is right-skewed (sample skewness `r num(mass_skew, 2)`): most birds cluster around 3,300 to 4,000 g, and a second, flatter group stretches from about 4,600 to 5,700 g. That second group is the Gentoo penguins, so body mass for all penguins is a mixture of species rather than one normal population. This is another reason to analyse the species separately.
+
+# Task 6: Assumptions and limitations
+
+* **t-test assumptions.** Independence of birds is reasonable. Normality within each species holds approximately (mild departure for Adelie, p = `r fmt_p(shapiro_tbl$p_value[1], 3)`), and with n > 100 per group the CLT protects the test. Equal variances were not assumed; Welch's test was used.
+* **Proportion test.** Assumes independent birds and a large enough sample for the normal approximation, which holds; the exact binomial test confirmed the result.
+* **Regression assumptions.** *Linearity* holds broadly, with some curvature in the multiple model. *Independence* is weakened by species clustering of residuals and by possible repeat sampling of the same colonies across years. *Homoscedasticity* showed no significant violation. *Normality of residuals* holds closely.
+* **Multicollinearity.** Flipper length, bill length and bill depth are correlated (VIFs up to `r num(max(vif_tbl$VIF), 2)`), so the bill variables add little unique information and their individual coefficients are hard to interpret.
+* **Observational data.** The penguins were observed, not assigned to conditions, so no causal claims can be made. Flipper length predicts body mass but does not cause it.
+* **Species confounding (Simpson's paradox).** Species drives much of the variation. Pooled correlations and models that omit species can mislead, as the bill depth and body mass relationship showed, and the extension model confirmed that species explains substantial extra variation.
+* **Missing data.** Two empty rows were removed and `r sum(is.na(penguins$sex))` birds with unknown sex were excluded from the proportion test. This assumes the missing sex values are unrelated to sex itself; with only `r num(100 * mean(is.na(penguins$sex)), 1)`% missing, any bias is small.
+* **Sampling scope.** The data cover three species on three islands from `r min(penguins$year)` to `r max(penguins$year)`. The results may not extend to other species, locations or years, or to changing environmental conditions.
+
+# Conclusion
+
+1. The dataset has `r nrow(penguins)` penguins; after removing the `r nrow(empty_rows)` rows with no measurements, `r nrow(penguins_num)` were analysed, and `r nrow(penguins_sex)` with known sex were used for the sex-ratio test.
+2. Gentoo penguins are significantly heavier than Adelie penguins, by about `r num(abs(diff(welch$estimate)), 0)` g (Welch t = `r num(welch$statistic, 2)`, p < 0.001).
+3. The proportion of males (`r num(p_hat, 3)`) is consistent with an even sex ratio (p = `r fmt_p(prop_res$p.value, 3)`).
+4. Flipper length and body mass are strongly correlated (r = `r num(cor_mat["flipper_length_mm", "body_mass_g"], 3)`). The negative overall correlation between bill depth and body mass reverses within every species, a clear case of Simpson's paradox.
+5. Flipper length alone explains `r num(100 * s1$r.squared, 1)`% of the variation in body mass, at about `r num(coef(m1)[2], 1)` g per mm. Adding bill length and depth does not significantly improve the model (p = `r fmt_p(nested_anova[["Pr(>F)"]][2], 3)`), so the simple model is preferred. Including species would improve prediction substantially.
+
+\newpage
+
+# Appendix A: Full R script (`analysis.R`) {-}
+
+```{r appendix, eval = FALSE, code = readLines("analysis.R")}
+```
